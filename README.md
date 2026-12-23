@@ -19,7 +19,7 @@ This is an independent project, not an official OpenTTD distribution.
 
 ```powershell
 mvn clean package
-java -jar target/openttd-launcher-1.0.1.jar
+java -jar target/openttd-launcher-1.0.2.jar
 ```
 
 On Windows, `scripts\\build.bat` builds the JAR and `scripts\\run.bat` starts it. On macOS/Linux, run `sh scripts/build.sh` and `sh scripts/run.sh`.

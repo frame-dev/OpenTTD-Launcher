@@ -221,17 +221,36 @@ public final class InstallService {
         }
     }
 
-    private static void extractTarXz(Path archive, Path target) throws IOException {
+    static void extractTarXz(Path archive, Path target) throws IOException {
         Path normalizedTarget = target.toAbsolutePath().normalize();
+        // Linux bundles place library aliases before their versioned files.
+        // Defer links so extraction never writes through an archive-created link.
+        record Alias(Path destination, Path name) {}
+        var aliases = new java.util.ArrayList<Alias>();
         try (var input = new TarArchiveInputStream(new XZInputStream(Files.newInputStream(archive)))) {
             TarArchiveEntry entry;
             while ((entry = input.getNextEntry()) != null) {
-                if (!entry.isDirectory() && !entry.isFile()) throw new IOException("Unsupported archive entry: " + entry.getName());
                 Path destination = normalizedTarget.resolve(entry.getName()).normalize();
                 if (!destination.startsWith(normalizedTarget)) throw new IOException("Unsafe archive entry: " + entry.getName());
+                if (entry.isSymbolicLink()) {
+                    Path name = Path.of(entry.getLinkName());
+                    if (destination.equals(normalizedTarget) || name.getRoot() != null || name.getNameCount() != 1
+                            || java.util.Set.of("", ".", "..").contains(name.toString())) {
+                        throw new IOException("Unsafe archive link: " + entry.getName());
+                    }
+                    aliases.add(new Alias(destination, name));
+                    continue;
+                }
+                if (entry.isLink() || (!entry.isDirectory() && !entry.isFile())) throw new IOException("Unsupported archive entry: " + entry.getName());
                 if (entry.isDirectory()) Files.createDirectories(destination);
                 else { Files.createDirectories(destination.getParent()); Files.copy(input, destination, StandardCopyOption.REPLACE_EXISTING); }
             }
+        }
+        for (var alias : aliases) {
+            if (!Files.isRegularFile(alias.destination().resolveSibling(alias.name()), LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("Missing archive link target: " + alias.name());
+            }
+            Files.createSymbolicLink(alias.destination(), alias.name());
         }
     }
 

@@ -3,6 +3,11 @@ package com.openttd.launcher.service;
 import com.openttd.launcher.model.ReleaseChannel;
 import com.openttd.launcher.model.ReleaseInfo;
 import com.sun.net.httpserver.HttpServer;
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
+import org.apache.commons.compress.archivers.tar.TarConstants;
+import org.tukaani.xz.LZMA2Options;
+import org.tukaani.xz.XZOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -20,6 +25,37 @@ import static org.junit.jupiter.api.Assertions.*;
 class InstallServiceTest {
     @TempDir Path root;
     private final InstallService service = new InstallService(new ReleaseService());
+
+    private Path linuxArchive(String target) throws Exception {
+        Path archive = root.resolve("game.tar.xz");
+        try (var tar = new TarArchiveOutputStream(new XZOutputStream(Files.newOutputStream(archive), new LZMA2Options(1)))) {
+            var alias = new TarArchiveEntry("lib/libgame.so.1", TarConstants.LF_SYMLINK);
+            alias.setLinkName(target);
+            tar.putArchiveEntry(alias);
+            tar.closeArchiveEntry();
+            var library = new TarArchiveEntry("lib/libgame.so.1.2");
+            library.setSize(1);
+            tar.putArchiveEntry(library);
+            tar.write(42);
+            tar.closeArchiveEntry();
+        }
+        return archive;
+    }
+
+    @Test @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.LINUX)
+    void linuxLibraryAliasSurvivesMovingStagingDirectory() throws Exception {
+        Path stage = Files.createDirectory(root.resolve("stage"));
+        InstallService.extractTarXz(linuxArchive("libgame.so.1.2"), stage);
+        Path alias = Files.move(stage, root.resolve("installed")).resolve("lib/libgame.so.1");
+        assertTrue(Files.isSymbolicLink(alias));
+        assertArrayEquals(new byte[]{42}, Files.readAllBytes(alias));
+    }
+
+    @Test void rejectsEscapingLibraryAlias() throws Exception {
+        Path archive = linuxArchive("../../game.tar.xz");
+        Path stage = Files.createDirectory(root.resolve("stage"));
+        assertThrows(java.io.IOException.class, () -> InstallService.extractTarXz(archive, stage));
+    }
 
     @Test void sortsNumericVersionsAndPrereleases() {
         assertTrue(InstallService.compareVersions("14.0", "9.0") > 0);
